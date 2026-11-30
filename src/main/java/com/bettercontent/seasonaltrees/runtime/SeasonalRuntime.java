@@ -36,6 +36,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import sereneseasons.api.season.SeasonHelper;
@@ -1046,14 +1048,34 @@ public final class SeasonalRuntime {
                             if (!level.hasChunkAt(webPos.relative(direction))) { neighborsLoaded = false; break; }
                         if (!neighborsLoaded) { deferred.add(candidate); continue; }
                     }
-                    // Reserve snow and web mutations before shedding, within the existing budget.
-                    int reserved = 1 + (snow.is(net.minecraft.world.level.block.Blocks.SNOW) ? 2 : 0)
-                            + (canopyWeb ? 1 : 0);
-                    if ((long) mutations + reserved > tickMutationLimit) {
+                    // Plan support-dependent vine updates before committing the leaf removal.
+                    // This is loaded-chunk-only, even for a vine straddling a chunk edge.
+                    int reserved = 1 + (snow.is(Blocks.SNOW) ? 2 : 0) + (canopyWeb ? 1 : 0);
+                    int availableReads = tickInspectionLimit - inspections - (canopyWeb ? 6 : 0);
+                    int vineReadLimit = Math.min(availableReads, tickInspectionLimit / 2);
+                    int[] vineReads = {0};
+                    List<CanopyVines.Edit> vines = CanopyVines.plan(currentSpeciesId, candidate.pos(), pos -> {
+                        if (vineReads[0]++ >= vineReadLimit) return null;
+                        inspected();
+                        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+                        return chunk == null ? null : chunk.getBlockState(pos);
+                    });
+                    if (vineReads[0] > vineReadLimit && vineReadLimit < tickInspectionLimit / 2) {
+                        deferred.add(candidate); break;
+                    }
+                    // Very small custom budgets or exceptionally dense decorations must not
+                    // permanently block shedding the leaf itself.
+                    if (vineReads[0] > vineReadLimit || reserved + vines.size() > tickMutationLimit) vines = List.of();
+                    if ((long) mutations + reserved + vines.size() > tickMutationLimit) {
                         deferred.add(candidate); break;
                     }
                     if (!mutate()) { deferred.add(candidate); break; }
-                    if (level.setBlock(candidate.pos(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2)) {
+                    int flags = vines.isEmpty() ? Block.UPDATE_CLIENTS : Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+                    if (level.setBlock(candidate.pos(), Blocks.AIR.defaultBlockState(), flags)) {
+                        for (CanopyVines.Edit vine : vines) {
+                            mutate();
+                            level.setBlock(vine.pos(), vine.state(), flags);
+                        }
                         if (canopyWeb) {
                             inspections += 6;
                             BlockState web = level.getBlockState(webPos);

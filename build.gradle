@@ -201,7 +201,7 @@ tasks.matching { it.name.startsWith('prepareRunServer') }.configureEach { depend
 tasks.register('runPersistenceServer') { dependsOn 'runServer' }
 tasks.register('verifyNativeLog', Exec) {
     dependsOn 'runGameTestServer'
-    commandLine 'python3', '-B', 'scripts/verify_native.py', new File(attemptDir, 'logs/latest.log').absolutePath, '5'
+    commandLine 'python3', '-B', 'scripts/verify_native.py', new File(attemptDir, 'logs/latest.log').absolutePath, '6'
 }
 tasks.register('verifyRuntimeJar', Exec) {
     dependsOn 'stageRuntimeJar'

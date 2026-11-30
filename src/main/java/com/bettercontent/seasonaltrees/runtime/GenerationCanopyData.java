@@ -381,7 +381,7 @@ public final class GenerationCanopyData {
         boolean changed = false;
         Set<BlockPos> canopySnow = new HashSet<>();
         Set<BlockPos> canopyWebs = new HashSet<>();
-        List<BlockPos> unsupportedKept = new java.util.ArrayList<>();
+        Map<BlockPos, ResourceLocation> unsupportedKept = new HashMap<>();
         for (Tag value : leaves) {
             CompoundTag item = (CompoundTag) value;
             if (!item.hasUUID("generation")) continue;
@@ -471,13 +471,13 @@ public final class GenerationCanopyData {
             if (!SpringBirthSchedule.initialLeafAbsent(phase, deadline, shedDeadline)) {
                 // Unsupported leaves have no restoration authority. Only remove one
                 // if the finished seasonal filtering leaves it completely isolated.
-                if (!restorable) unsupportedKept.add(pos);
+                if (!restorable) unsupportedKept.put(pos, species);
                 item.putInt("status", 2); changed = true; continue;
             }
             if (!restorable) {
                 // A genuine new native leaf without a root-owned path is still season-filtered,
                 // but must never mint a restoration ticket through somebody else's canopy.
-                if (!removeBeforePublication(level, chunk, pos, canopySnow, canopyWebs))
+                if (!removeBeforePublication(level, chunk, pos, species, canopySnow, canopyWebs))
                     throw new IllegalStateException("Could not initialize unsupported generated leaf before chunk publication: " + pos);
                 item.putInt("status", 2); changed = true;
                 continue;
@@ -487,7 +487,7 @@ public final class GenerationCanopyData {
             }
             ledger.freezeTiming(tree, cycle, profile, tropical);
             BlockPos supportPos = BlockPos.of(item.getLong("support"));
-            if (!removeBeforePublication(level, chunk, pos, canopySnow, canopyWebs))
+            if (!removeBeforePublication(level, chunk, pos, species, canopySnow, canopyWebs))
                 throw new IllegalStateException("Could not initialize generated leaf before chunk publication: " + pos);
             ledger.record(tree, pos, supportPos, actual, support, targetCycle, deadline);
             item.putInt("status", 1); item.putLong("targetCycle", targetCycle);
@@ -495,9 +495,10 @@ public final class GenerationCanopyData {
         }
         // Do not leave an unsupported native edge leaf floating after its neighbors
         // were season-filtered. These terminal cells never acquire a repair ticket.
-        for (BlockPos pos : unsupportedKept) {
+        for (var entry : unsupportedKept.entrySet()) {
+            BlockPos pos = entry.getKey();
             if (isolatedWithinChunk(chunk, pos)
-                    && !removeBeforePublication(level, chunk, pos, canopySnow, canopyWebs))
+                    && !removeBeforePublication(level, chunk, pos, entry.getValue(), canopySnow, canopyWebs))
                 throw new IllegalStateException("Could not clear isolated generated leaf: " + pos);
         }
         // SnowAndFreeze runs after FEATURES, while the native canopy is still present.
@@ -523,14 +524,22 @@ public final class GenerationCanopyData {
         return NATURAL_COBWEB.equals(ForgeRegistries.BLOCKS.getKey(state.getBlock()));
     }
     private static boolean removeBeforePublication(ServerLevel level, LevelChunk chunk, BlockPos pos,
-                                                    Set<BlockPos> canopySnow, Set<BlockPos> canopyWebs) {
+                                                    ResourceLocation species, Set<BlockPos> canopySnow, Set<BlockPos> canopyWebs) {
         // No Level.setBlock: it requests the unfinished FULL chunk again. This mutation
         // remains synchronous before first visibility, never a later stripping queue.
         if (!chunk.getPos().equals(new net.minecraft.world.level.ChunkPos(pos)))
             throw new IllegalArgumentException("Canopy receipt belongs to another chunk: " + pos);
         BlockPos above = pos.above();
         boolean snowAbove = above.getY() < chunk.getMaxBuildHeight() && chunk.getBlockState(above).is(Blocks.SNOW);
+        // As with canopy webs, a neighbor across a chunk edge is not evidence of lost
+        // support during promotion. Never read or modify an unpublished neighbor.
+        List<CanopyVines.Edit> vines = CanopyVines.plan(species, pos, vine ->
+                chunk.getPos().equals(new net.minecraft.world.level.ChunkPos(vine)) ? chunk.getBlockState(vine) : null);
         if (chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), false) == null) return false;
+        for (CanopyVines.Edit vine : vines) {
+            chunk.setBlockState(vine.pos(), vine.state(), false);
+            level.getChunkSource().getLightEngine().checkBlock(vine.pos());
+        }
         if (snowAbove) canopySnow.add(above);
         BlockPos below = pos.below();
         if (below.getY() >= chunk.getMinBuildHeight() && isNaturalCobweb(chunk.getBlockState(below)))
