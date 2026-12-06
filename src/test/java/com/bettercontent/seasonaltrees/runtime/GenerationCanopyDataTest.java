@@ -111,6 +111,31 @@ final class GenerationCanopyDataTest {
                 "reload must never renew an initial status0 opportunity");
     }
 
+    @Test void resolutionPassClosesOnlyItsActiveLeavesAndReplayIsANoOp() {
+        CompoundTag first = activeLeaf(0), second = activeLeaf(1), deferred = activeLeaf(2);
+        CompoundTag pending = leaf(LEAF.east(3), SUPPORT.east(3), 0);
+        CompoundTag data = payload(header(), first, second, deferred, pending);
+        assertTrue(valid(data, CHUNK));
+        Set<Long> completed = Set.of(LEAF.asLong(), LEAF.east().asLong(), LEAF.east(3).asLong(), ROOT.asLong());
+        assertTrue(GenerationCanopyData.closeResolved(data, completed));
+        assertEquals(2, first.getInt("status"));
+        assertEquals(2, second.getInt("status"));
+        assertEquals(1, deferred.getInt("status"));
+        assertEquals(0, pending.getInt("status"));
+        assertTrue(valid(data, CHUNK));
+        CompoundTag nextPass = data.copy();
+        assertFalse(GenerationCanopyData.closeResolved(nextPass, completed));
+        assertEquals(data, nextPass);
+        assertTrue(GenerationCanopyData.closeResolved(nextPass, Set.of(LEAF.east(2).asLong())));
+    }
+
+    private static CompoundTag activeLeaf(int offset) {
+        CompoundTag item = leaf(LEAF.east(offset), SUPPORT.east(offset), 1);
+        item.putLong("targetCycle", 4);
+        item.putDouble("deadline", .21);
+        return item;
+    }
+
     @Test void onlyExactRootHeadersContributePreTreeTombstoneEpochs() {
         BlockPos otherRoot = ROOT.east(2);
         UUID otherHeaderEpoch = UUID.fromString("967fc58f-47d0-4e5b-a5a4-04e6fac32ba8");

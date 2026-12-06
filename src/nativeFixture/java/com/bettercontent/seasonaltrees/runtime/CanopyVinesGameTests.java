@@ -56,6 +56,14 @@ public final class CanopyVinesGameTests {
         h.assertTrue(edits.get(0).state().isAir() && edits.get(2).state().isAir()
                 && edits.get(1).state().getValue(VineBlock.SOUTH) && !edits.get(1).state().getValue(VineBlock.WEST),
                 "Mixed-face vines should keep their independently supported face");
+        var swampOak = new ResourceLocation("dynamictrees", "swamp_oak");
+        h.assertTrue(CanopyVines.plan(swampOak, LEAF, pos -> blocks.getOrDefault(pos, Blocks.AIR.defaultBlockState()))
+                .equals(edits), "Swamp oak should lose the same vanilla vine faces and keep the same anchors as mahogany");
+        var otherWillow = new ResourceLocation("better_hexerei_dynamic_trees", "willow");
+        h.assertTrue(CanopyVines.plan(otherWillow, LEAF,
+                pos -> pos.equals(LEAF.below()) ? Blocks.WEEPING_VINES.defaultBlockState() : Blocks.AIR.defaultBlockState(),
+                unused -> new ResourceLocation("natures_spirit", "willow_vines")).isEmpty(),
+                "Nature's Spirit hanging vines must still match the tree's species, not just its path");
         h.assertTrue(CanopyVines.plan(MAHOGANY, LEAF, pos -> pos.getX() > 15 ? null : Blocks.AIR.defaultBlockState(), unused -> null).isEmpty(),
                 "Do not sweep an unpublished neighboring chunk");
         h.assertTrue(CanopyVines.plan(MAHOGANY, LEAF, pos -> pos.equals(top) || pos.equals(top.above())

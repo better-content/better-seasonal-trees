@@ -12,7 +12,7 @@ import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.registries.ForgeRegistries;
 
-/** Decorations used by Nature's Spirit's DT gen features, not a general vine sweep. */
+/** Remove vine attachments lost with a seasonal leaf, not all vines near the tree. */
 final class CanopyVines {
     private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
     // The pinned addon generates at most 20 vanilla segments. Leave unusually long
@@ -23,16 +23,16 @@ final class CanopyVines {
 
     private CanopyVines() {}
 
-    static boolean supportedSpecies(ResourceLocation species) {
+    private static boolean hasHangingVines(ResourceLocation species) {
         return species != null && species.getNamespace().equals("dtnatures_spirit")
                 && switch (species.getPath()) {
-                    case "mahogany", "willow", "blue_wisteria", "pink_wisteria", "purple_wisteria", "white_wisteria" -> true;
+                    case "willow", "blue_wisteria", "pink_wisteria", "purple_wisteria", "white_wisteria" -> true;
                     default -> false;
                 };
     }
 
-    static boolean hangingBlock(ResourceLocation species, ResourceLocation block) {
-        return supportedSpecies(species) && !species.getPath().equals("mahogany") && block != null
+    private static boolean hangingBlock(ResourceLocation species, ResourceLocation block) {
+        return block != null
                 && block.getNamespace().equals("natures_spirit")
                 && (block.getPath().equals(species.getPath() + "_vines")
                     || block.getPath().equals(species.getPath() + "_vines_plant"));
@@ -45,13 +45,12 @@ final class CanopyVines {
 
     static List<Edit> plan(ResourceLocation species, BlockPos leaf, Function<BlockPos, BlockState> read,
                            Function<BlockState, ResourceLocation> blockId) {
-        if (!supportedSpecies(species)) return List.of();
         List<Edit> edits = new ArrayList<>();
         BlockPos below = leaf.below();
         BlockState first = read.apply(below);
         if (first != null && first.is(Blocks.VINE) && first.getValue(VineBlock.UP)) {
             edits.add(new Edit(below, withoutFace(first, Direction.UP)));
-        } else if (first != null && hangingBlock(species, blockId.apply(first))) {
+        } else if (first != null && hasHangingVines(species) && hangingBlock(species, blockId.apply(first))) {
             List<Edit> column = new ArrayList<>();
             BlockPos pos = below;
             BlockState state = first;

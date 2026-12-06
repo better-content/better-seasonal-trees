@@ -30,6 +30,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
@@ -663,21 +664,36 @@ public final class GenerationCanopyData {
                 chunk.getMinBuildHeight(), chunk.getMaxBuildHeight())) return;
         for (UUID generation : rootGenerations(data, root)) ledger.tombstoneGeneration(generation);
     }
-    /** Close a generated one-shot opportunity when the existing scheduler resolves it. */
-    public static void resolved(ServerLevel level, SeasonalLedger.Ticket ticket) {
-        LevelChunk chunk = level.getChunkSource().getChunkNow(ticket.pos.getX() >> 4, ticket.pos.getZ() >> 4);
-        if (chunk == null) return;
-        CompoundTag data = snapshot(chunk);
-        if (data.isEmpty() || !validatePayload(data, chunk.getPos(),
-                chunk.getMinBuildHeight(), chunk.getMaxBuildHeight())) return;
+    /** One restore pass: keep ticket outcomes immediate, but copy receipts only once per chunk per direction. */
+    static final class ResolutionBatch {
+        private final Map<ChunkPos, Set<Long>> byChunk = new HashMap<>();
+
+        void add(BlockPos pos) {
+            byChunk.computeIfAbsent(new ChunkPos(pos), ignored -> new HashSet<>()).add(pos.asLong());
+        }
+
+        void flush(ServerLevel level) {
+            for (var entry : byChunk.entrySet()) {
+                ChunkPos pos = entry.getKey();
+                LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+                if (chunk == null) continue;
+                CompoundTag data = snapshot(chunk);
+                if (!data.isEmpty() && validatePayload(data, pos, chunk.getMinBuildHeight(), chunk.getMaxBuildHeight())
+                        && closeResolved(data, entry.getValue())) replace(chunk, data);
+            }
+        }
+    }
+
+    static boolean closeResolved(CompoundTag data, Set<Long> resolved) {
+        boolean changed = false;
         for (Tag value : data.getList("leaves", Tag.TAG_COMPOUND)) {
             CompoundTag item = (CompoundTag) value;
             if (item.getBoolean("header") || item.getInt("status") != 1
-                    || item.getLong("pos") != ticket.pos.asLong()) continue;
+                    || !resolved.contains(item.getLong("pos"))) continue;
             item.putInt("status", 2);
-            replace(chunk, data);
-            return;
+            changed = true;
         }
+        return changed;
     }
     @SubscribeEvent public static void onSave(ChunkDataEvent.Save event) {
         CompoundTag data = snapshot(event.getChunk());

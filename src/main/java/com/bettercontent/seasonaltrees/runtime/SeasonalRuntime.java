@@ -1114,6 +1114,7 @@ public final class SeasonalRuntime {
                     ? Math.max(tree.shedStart, tree.carryShedStart) : tree.shedStart;
             if (!force && clock.phase() >= restoreClose) return;
             List<SeasonalLedger.Ticket> deferred = new ArrayList<>();
+            var resolved = new GenerationCanopyData.ResolutionBatch();
             int attempts = restoration.size();
             try {
                 while (attempts-- > 0 && !restoration.isEmpty()
@@ -1131,16 +1132,16 @@ public final class SeasonalRuntime {
                     if (support == SupportStatus.DEFER) { deferred.add(ticket); continue; }
                     if (!validSupport || support == SupportStatus.INVALID) {
                         ledger.resolve(ticket, SeasonalLedger.Outcome.UNSUPPORTED);
-                        GenerationCanopyData.resolved(level, ticket); continue;
+                        resolved.add(ticket.pos); continue;
                     }
                     if (!present.isAir() || !present.getFluidState().isEmpty()) {
                         ledger.resolve(ticket, SeasonalLedger.Outcome.OBSTRUCTED);
-                        GenerationCanopyData.resolved(level, ticket); continue;
+                        resolved.add(ticket.pos); continue;
                     }
                 if (!(ticket.state.getBlock() instanceof DynamicLeavesBlock leavesBlock)
                         || expectedSpecies == null || !expectedSpecies.isValidLeafBlock(leavesBlock)) {
                         ledger.resolve(ticket, SeasonalLedger.Outcome.INVALID_STATE);
-                        GenerationCanopyData.resolved(level, ticket); continue;
+                        resolved.add(ticket.pos); continue;
                     }
                     boolean neighborsLoaded = true;
                     for (Direction direction : Direction.values()) {
@@ -1158,17 +1159,18 @@ public final class SeasonalRuntime {
                             | (hydrated ? 0 : SeasonalLedger.HYDRATION_REJECTED);
                     if (rejectionMask != 0) {
                         ledger.resolve(ticket, SeasonalLedger.Outcome.UNSUITABLE, rejectionMask);
-                        GenerationCanopyData.resolved(level, ticket); continue;
+                        resolved.add(ticket.pos); continue;
                     }
                     if (!mutate()) { deferred.add(ticket); return; }
                     if (level.setBlock(ticket.pos, ticket.state, 2)) {
                         ledger.resolve(ticket, SeasonalLedger.Outcome.RESTORED);
-                        GenerationCanopyData.resolved(level, ticket);
+                        resolved.add(ticket.pos);
                         cache(level, ticket.pos);
                     } else deferred.add(ticket);
                 }
             } finally {
                 restoration.addAll(deferred);
+                resolved.flush(level); // Also persist completed tickets on a budget-limited return.
             }
         }
         /** Native ground/fluid constraints without DT's stricter new-growth light predicate. */
