@@ -31,7 +31,7 @@
   "explicitUnchangedUnresolved": ["clove"],
   "excludedNamespaces": ["dtaether"],
   "pinnedModRecords": [
-    {"file": "DynamicTrees-1.20.1-1.4.10.jar", "modId": "dynamictrees", "sha256": "3d5c1052bbf8a72e2087174039b530201c4ee9657b0391f2e1b130c85afd855f"},
+    {"file": "DynamicTrees-1.20.1-1.4.11.jar", "modId": "dynamictrees", "sha256": "24885db0f7550055f628c02f0d274bbdd495cd8c6c3bc682b2545beadaf9c020"},
     {"file": "dtnatures_spirit-1.20.1-forge-1.3-all.jar", "modId": "dtnatures_spirit", "sha256": "b6293f7ef2fb7e478d51be1d0fadd13751018471de87cda296d7b301b6b5da38"},
     {"file": "better-hexerei-dynamic-trees-1.0.1.jar", "modId": "better_hexerei_dynamic_trees", "sha256": "280ec6f926267b2dd258b9cdd9de01810dd95815a3a6355b869f051685f88341"},
     {"file": "DynamicTreesFruitsDelight-1.20.1-1.0.0.jar", "modId": "dtfruitsdelight", "sha256": "429bc505975d749fd5096a0119479857834afaa0bf3928a3a4ca5c16398e2604"},
