@@ -177,7 +177,12 @@ public final class SeasonalNetwork {
     }
 
     public record VisualProfilesPacket(long revision, List<VisualProfile> profiles) {
+        // The RU catalogue has 68 profiles. Bound the same snapshot on both sides of login.
+        private static final int MAX_PROFILES = 128;
+
         static void encode(VisualProfilesPacket packet, FriendlyByteBuf buffer) {
+            if (packet.revision() < 0 || packet.profiles().size() > MAX_PROFILES)
+                throw new IllegalArgumentException("Invalid seasonal visual profile payload");
             buffer.writeVarLong(packet.revision());
             buffer.writeVarInt(packet.profiles().size());
             for (VisualProfile profile : packet.profiles()) VisualProfile.encode(profile, buffer);
@@ -186,7 +191,7 @@ public final class SeasonalNetwork {
         static VisualProfilesPacket decode(FriendlyByteBuf buffer) {
             long revision = buffer.readVarLong();
             int count = buffer.readVarInt();
-            if (revision < 0 || count < 0 || count > 64)
+            if (revision < 0 || count < 0 || count > MAX_PROFILES)
                 throw new IllegalArgumentException("Invalid seasonal visual profile payload");
             List<VisualProfile> profiles = new ArrayList<>(count);
             for (int index = 0; index < count; index++) profiles.add(VisualProfile.decode(buffer));
