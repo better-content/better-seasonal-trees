@@ -24,7 +24,14 @@ final class CanopyVines {
     private CanopyVines() {}
 
     private static boolean hasHangingVines(ResourceLocation species) {
-        return species != null && species.getNamespace().equals("dtnatures_spirit")
+        if (species == null) return false;
+        if (species.getNamespace().equals("dtru")) {
+            return switch (species.getPath()) {
+                case "kapok", "cypress", "mega_cypress" -> true;
+                default -> false;
+            };
+        }
+        return species.getNamespace().equals("dtnatures_spirit")
                 && switch (species.getPath()) {
                     case "willow", "blue_wisteria", "pink_wisteria", "purple_wisteria", "white_wisteria" -> true;
                     default -> false;
@@ -32,8 +39,13 @@ final class CanopyVines {
     }
 
     private static boolean hangingBlock(ResourceLocation species, ResourceLocation block) {
-        return block != null
-                && block.getNamespace().equals("natures_spirit")
+        if (block == null) return false;
+        if (species.getNamespace().equals("dtru")) {
+            String vine = species.getPath().equals("kapok") ? "kapok_vines" : "spanish_moss";
+            return block.getNamespace().equals("regions_unexplored")
+                    && (block.getPath().equals(vine) || block.getPath().equals(vine + "_plant"));
+        }
+        return block.getNamespace().equals("natures_spirit")
                 && (block.getPath().equals(species.getPath() + "_vines")
                     || block.getPath().equals(species.getPath() + "_vines_plant"));
     }
