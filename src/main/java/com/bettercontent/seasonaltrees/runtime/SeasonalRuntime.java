@@ -51,6 +51,8 @@ import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
+import static com.bettercontent.seasonaltrees.runtime.GenerationCanopyData.publishedChunk;
+
 /** Bounded, loaded-chunk-only seasonal work. No random ticks or tree growth calls drive it. */
 public final class SeasonalRuntime {
     private static int tickMutationLimit = SeasonalRuntimeConfig.DEFAULT_MUTATIONS;
@@ -395,8 +397,10 @@ public final class SeasonalRuntime {
     }
     private static VisualSnapshot visualSnapshot(ServerLevel level, ChunkPos chunk, int limit,
                                                   boolean chargeTickBudget) {
-        if (limit <= 0 || limit > SeasonalRuntimeConfig.DEFAULT_INSPECTIONS
-                || !level.hasChunk(chunk.x, chunk.z)) return new VisualSnapshot(List.of(), false);
+        if (limit <= 0 || limit > SeasonalRuntimeConfig.DEFAULT_INSPECTIONS)
+            return new VisualSnapshot(List.of(), false);
+        LevelChunk view = publishedChunk(level, chunk.x, chunk.z);
+        if (view == null) return new VisualSnapshot(List.of(), false);
         LevelWork work = LEVELS.get(level);
         if (work == null) return new VisualSnapshot(List.of(), true);
         Set<Long> leaves = work.leavesByChunk.getOrDefault(chunk.toLong(), Set.of());
@@ -409,11 +413,10 @@ public final class SeasonalRuntime {
             if (++visited > limit) return new VisualSnapshot(List.of(), false);
             if (chargeTickBudget && !inspected()) return new VisualSnapshot(List.of(), false);
             BlockPos pos = BlockPos.of(positionKey);
-            if (!level.hasChunkAt(pos)) return new VisualSnapshot(List.of(), false);
             Set<Long> owners = work.leafOwners.get(positionKey);
             if (owners == null || owners.size() != 1)
                 return new VisualSnapshot(List.of(), false);
-            VisualOwnership owner = visualOwner(level, ledger, work, pos, owners, VisualKind.LEAF);
+            VisualOwnership owner = visualOwner(level, ledger, work, view, pos, owners, VisualKind.LEAF);
             if (owner == null) return new VisualSnapshot(List.of(), false);
             // A managed leaf may currently be absent because it was seasonally shed.
             if (owner != NO_VISUAL_OWNER) result.add(owner);
@@ -422,18 +425,23 @@ public final class SeasonalRuntime {
             if (++visited > limit) return new VisualSnapshot(List.of(), false);
             if (chargeTickBudget && !inspected()) return new VisualSnapshot(List.of(), false);
             BlockPos pos = BlockPos.of(positionKey);
-            if (!level.hasChunkAt(pos)) return new VisualSnapshot(List.of(), false);
             Set<Long> owners = work.branchOwners.get(positionKey);
             if (owners == null || owners.size() != 1)
                 return new VisualSnapshot(List.of(), false);
-            VisualOwnership owner = visualOwner(level, ledger, work, pos, owners, VisualKind.BRANCH);
+            VisualOwnership owner = visualOwner(level, ledger, work, view, pos, owners, VisualKind.BRANCH);
             if (owner == null) return new VisualSnapshot(List.of(), false);
             if (owner != NO_VISUAL_OWNER) result.add(owner);
         }
         return new VisualSnapshot(result, true);
     }
+    // DT's getSpecies reads through Level. Prime its cache to avoid renewing a level-33
+    // UNKNOWN ticket every tick. Forge can also cache chunks still being published.
+    private static LevelChunk readyForSpecies(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        return chunk != null && chunk == publishedChunk(level, pos) ? chunk : null;
+    }
     private static VisualOwnership visualOwner(ServerLevel level, SeasonalLedger ledger, LevelWork work,
-                                                 BlockPos pos, Set<Long> owners, VisualKind kind) {
+                                                LevelChunk view, BlockPos pos, Set<Long> owners, VisualKind kind) {
         // Multiple roots at one block are intrinsically ambiguous; fail closed without an unbounded fanout walk.
         if (owners == null || owners.size() != 1)
             return null;
@@ -445,9 +453,12 @@ public final class SeasonalRuntime {
                     || rootWork.cycle != tree.timingCycle
                     || !tree.species.equals(rootWork.currentSpeciesId) || tree.branchIndexOverflow)
                 return null;
-            if (!level.hasChunkAt(rootWork.root)) return null;
-            BlockState rootState = level.getBlockState(rootWork.root);
+            LevelChunk rootChunk = readyForSpecies(level, rootWork.root);
+            if (rootChunk == null) return null;
+            BlockState rootState = rootChunk.getBlockState(rootWork.root);
             if (!(rootState.getBlock() instanceof RootyBlock rootBlock)) return null;
+            BlockPos trunk = rootWork.root.relative(rootBlock.getTrunkDirection(level, rootWork.root));
+            if (readyForSpecies(level, trunk) == null) return null;
             Species species = rootBlock.getSpecies(rootState, level, rootWork.root);
             if (species == null || !tree.species.equals(species.getRegistryName())) return null;
             SpeciesProfile profile = SeasonalCatalogue.profile(tree.species);
@@ -455,7 +466,7 @@ public final class SeasonalRuntime {
                     || tree.timingHabit == SpeciesProfile.Habit.UNCHANGED) return null;
             if (tree.timingHabit == SpeciesProfile.Habit.TROPICAL
                     && !SeasonHelper.usesTropicalSeasons(level.getBiome(rootWork.root))) return null;
-            BlockState live = level.getBlockState(pos);
+            BlockState live = view.getBlockState(pos);
             if (kind == VisualKind.LEAF) {
                 if (!(live.getBlock() instanceof DynamicLeavesBlock dynamicLeaves)
                         || !species.isValidLeafBlock(dynamicLeaves)) {
@@ -493,7 +504,8 @@ public final class SeasonalRuntime {
     /** Immutable, bounded chunk ownership for client baked branch blossoms. */
     public static BranchSnapshot managedBranches(ServerLevel level, ChunkPos chunk,
                                                   ResourceLocation speciesId, int limit) {
-        if (limit <= 0 || !level.hasChunk(chunk.x, chunk.z)) return new BranchSnapshot(List.of(), false);
+        LevelChunk view = publishedChunk(level, chunk.x, chunk.z);
+        if (limit <= 0 || view == null) return new BranchSnapshot(List.of(), false);
         LevelWork work = work(level);
         Set<Long> positions = work.branchesByChunk.get(chunk.toLong());
         if (positions == null) return new BranchSnapshot(List.of(), true);
@@ -519,7 +531,7 @@ public final class SeasonalRuntime {
             BlockPos pos = BlockPos.of(key);
             // Packet/watch probes have their own hard per-chunk cap above. They
             // can run after the scheduler's graph budget is exhausted.
-            if (!(level.getBlockState(pos).getBlock() instanceof BranchBlock)) continue;
+            if (!(view.getBlockState(pos).getBlock() instanceof BranchBlock)) continue;
             if (result.size() == limit) return new BranchSnapshot(List.of(), false);
             result.add(pos);
         }
@@ -719,22 +731,25 @@ public final class SeasonalRuntime {
         long catalogueRevision = Long.MIN_VALUE;
         RootWork(BlockPos root) { this.root = root.immutable(); }
         boolean advance(ServerLevel level, SeasonalLedger ledger, SeasonClock.Reading clock) {
-            // Level#getBlockState can renew a level-33 UNKNOWN ticket on a cache
-            // miss. A persistently scheduled root must not keep its own chunk loaded.
-            LevelChunk rootChunk = level.getChunkSource().getChunkNow(root.getX() >> 4, root.getZ() >> 4);
-            if (rootChunk == null) { releaseOwnership(level); return false; }
+            LevelChunk rootChunk = readyForSpecies(level, root);
+            if (rootChunk == null) {
+                if (level.hasChunkAt(root)) return true; // Still promoting; retry without reading it.
+                releaseOwnership(level);
+                return false;
+            }
             if (!inspected()) return true;
             BlockState rootState = rootChunk.getBlockState(root);
             if (!(rootState.getBlock() instanceof RootyBlock rootBlock)) {
                 releaseOwnership(level); ledger.forget(root); return false;
             }
             BlockPos trunk = root.relative(rootBlock.getTrunkDirection(level, root));
-            if (!level.hasChunkAt(trunk)) return true;
+            LevelChunk trunkChunk = readyForSpecies(level, trunk);
+            if (trunkChunk == null) return true;
             Species species = rootBlock.getSpecies(rootState, level, root);
             SpeciesProfile profile = species == null ? null : SeasonalCatalogue.profile(species.getRegistryName());
             if (species == null) { releaseOwnership(level); ledger.forget(root); return false; }
             currentSpeciesId = species.getRegistryName();
-            BlockState trunkState = level.getBlockState(trunk);
+            BlockState trunkState = trunkChunk.getBlockState(trunk);
             if (!(trunkState.getBlock() instanceof BranchBlock trunkBranch)
                     || trunkBranch.getFamily() != species.getFamily()) {
                 releaseOwnership(level); ledger.forget(root); return false;
@@ -847,17 +862,19 @@ public final class SeasonalRuntime {
                         ownedChunkKeys.add(new ChunkPos(scanningBranch).toLong());
                     }
                 }
-                if (!level.hasChunkAt(scanningBranch)) return;
-                if (!inspected()) return;
-                BlockState branchState = level.getBlockState(scanningBranch);
+                // A ticket does not mean the chunk is ready. Read the published chunk directly;
+                // never advance the scan cursor past a neighbor we couldn't inspect.
+                LevelChunk branchChunk = publishedChunk(level, scanningBranch);
+                if (branchChunk == null || !inspected()) return;
+                BlockState branchState = branchChunk.getBlockState(scanningBranch);
                 if (!(branchState.getBlock() instanceof BranchBlock branchBlock)
                         || branchBlock.getFamily() != expectedFamily) { scanningBranch = null; continue; }
                 while (neighbor < 6 && inspections < tickInspectionLimit) {
                     BlockPos pos = scanningBranch.relative(Direction.from3DDataValue(neighbor));
-                    if (!level.hasChunkAt(pos)) return;
-                    if (!inspected()) return;
+                    LevelChunk adjacentChunk = publishedChunk(level, pos);
+                    if (adjacentChunk == null || !inspected()) return;
+                    BlockState state = adjacentChunk.getBlockState(pos);
                     neighbor++;
-                    BlockState state = level.getBlockState(pos);
                     if (state.getBlock() instanceof BranchBlock branch && branch.getFamily() == expectedFamily
                             && seenBranches.add(pos.asLong())) {
                         branches.addLast(pos.immutable()); topologyParents.put(pos.asLong(), scanningBranch.asLong());
@@ -879,10 +896,11 @@ public final class SeasonalRuntime {
             if (scanningBranch != null || !branches.isEmpty()) return;
             while (!finalizing && inspections < tickInspectionLimit && (scanningLeaf != null || !leaves.isEmpty())) {
                 if (scanningLeaf == null) { scanningLeaf = leaves.removeFirst(); neighbor = 0; }
-                if (!level.hasChunkAt(scanningLeaf.pos()) || !level.hasChunkAt(scanningLeaf.support())) return;
-                if (!inspected()) return;
-                BlockState state = level.getBlockState(scanningLeaf.pos());
-                BlockState support = level.getBlockState(scanningLeaf.support());
+                LevelChunk leafChunk = publishedChunk(level, scanningLeaf.pos());
+                LevelChunk supportChunk = publishedChunk(level, scanningLeaf.support());
+                if (leafChunk == null || supportChunk == null || !inspected()) return;
+                BlockState state = leafChunk.getBlockState(scanningLeaf.pos());
+                BlockState support = supportChunk.getBlockState(scanningLeaf.support());
                 if (!isManagedLeaf(state)) { scanningLeaf = null; continue; }
                 if (neighbor == 0 && capturedPositions.add(scanningLeaf.pos().asLong())) {
                     capturedLeaves.add(new Candidate(scanningLeaf.pos(), scanningLeaf.support(), state, support,
@@ -891,10 +909,10 @@ public final class SeasonalRuntime {
                 }
                 while (neighbor < 6 && inspections < tickInspectionLimit) {
                     BlockPos pos = scanningLeaf.pos().relative(Direction.from3DDataValue(neighbor));
-                    if (!level.hasChunkAt(pos)) return;
-                    if (!inspected()) return;
+                    LevelChunk adjacentChunk = publishedChunk(level, pos);
+                    if (adjacentChunk == null || !inspected()) return;
+                    BlockState adjacent = adjacentChunk.getBlockState(pos);
                     neighbor++;
-                    BlockState adjacent = level.getBlockState(pos);
                     if (isManagedLeaf(adjacent)
                             && nativeLeafSupportsLeaf(level, scanningLeaf.pos(), state, adjacent,
                                     Direction.from3DDataValue(neighbor - 1))
@@ -1025,27 +1043,29 @@ public final class SeasonalRuntime {
                         && inspections < tickInspectionLimit && mutations < tickMutationLimit) {
                     Candidate candidate = due.remove();
                     if (!inspected()) { deferred.add(candidate); break; }
-                    if (!level.hasChunkAt(candidate.pos()) || !level.hasChunkAt(candidate.support())) {
+                    LevelChunk leafChunk = publishedChunk(level, candidate.pos());
+                    LevelChunk supportChunk = publishedChunk(level, candidate.support());
+                    if (leafChunk == null || supportChunk == null) {
                         deferred.add(candidate); continue;
                     }
                     SupportStatus supportPath = capturedPathConnected(level, tree, candidate.support(), cycle + 1);
                     if (supportPath == SupportStatus.DEFER) { deferred.add(candidate); continue; }
                     if (supportPath == SupportStatus.INVALID) continue;
-                    BlockState actual = level.getBlockState(candidate.pos());
+                    BlockState actual = leafChunk.getBlockState(candidate.pos());
                     if (actual.getBlock() != candidate.state().getBlock()) continue;
-                    BlockState actualSupport = level.getBlockState(candidate.support());
+                    BlockState actualSupport = supportChunk.getBlockState(candidate.support());
                     if (actualSupport.getBlock() != candidate.supportState().getBlock()) continue;
                     BlockPos snowPos = candidate.pos().above();
-                    BlockState snow = level.getBlockState(snowPos);
+                    BlockState snow = leafChunk.getBlockState(snowPos);
                     BlockPos webPos = candidate.pos().below();
-                    boolean canopyWeb = GenerationCanopyData.isNaturalCobweb(level.getBlockState(webPos));
+                    boolean canopyWeb = GenerationCanopyData.isNaturalCobweb(leafChunk.getBlockState(webPos));
                     // PVJ webs check all six leaves on neighbor updates, but flag 2 intentionally
                     // skips those updates. Check only a web directly under this removed leaf.
                     if (canopyWeb) {
                         if ((long) inspections + 6 > tickInspectionLimit) { deferred.add(candidate); break; }
                         boolean neighborsLoaded = true;
                         for (Direction direction : Direction.values())
-                            if (!level.hasChunkAt(webPos.relative(direction))) { neighborsLoaded = false; break; }
+                            if (publishedChunk(level, webPos.relative(direction)) == null) { neighborsLoaded = false; break; }
                         if (!neighborsLoaded) { deferred.add(candidate); continue; }
                     }
                     // Plan support-dependent vine updates before committing the leaf removal.
@@ -1057,7 +1077,7 @@ public final class SeasonalRuntime {
                     List<CanopyVines.Edit> vines = CanopyVines.plan(currentSpeciesId, candidate.pos(), pos -> {
                         if (vineReads[0]++ >= vineReadLimit) return null;
                         inspected();
-                        LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+                        LevelChunk chunk = publishedChunk(level, pos);
                         return chunk == null ? null : chunk.getBlockState(pos);
                     });
                     if (vineReads[0] > vineReadLimit && vineReadLimit < tickInspectionLimit / 2) {
@@ -1078,7 +1098,7 @@ public final class SeasonalRuntime {
                         }
                         if (canopyWeb) {
                             inspections += 6;
-                            BlockState web = level.getBlockState(webPos);
+                            BlockState web = leafChunk.getBlockState(webPos);
                             if (GenerationCanopyData.isNaturalCobweb(web) && !web.canSurvive(level, webPos)) {
                                 mutate();
                                 level.setBlock(webPos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2);
@@ -1122,12 +1142,14 @@ public final class SeasonalRuntime {
                     if (!inspected() || mutations >= tickMutationLimit) return;
                     SeasonalLedger.Ticket ticket = restoration.remove();
                     if (ticket.consumed || (!force && ticket.targetCycle > clock.cycle())) continue;
-                    if (!level.hasChunkAt(ticket.pos) || !level.hasChunkAt(ticket.support)) {
+                    LevelChunk leafChunk = publishedChunk(level, ticket.pos);
+                    LevelChunk supportChunk = publishedChunk(level, ticket.support);
+                    if (leafChunk == null || supportChunk == null) {
                         deferred.add(ticket); continue;
                     }
-                    BlockState present = level.getBlockState(ticket.pos);
+                    BlockState present = leafChunk.getBlockState(ticket.pos);
                     boolean validSupport = net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(
-                            level.getBlockState(ticket.support).getBlock()).equals(ticket.supportBlock);
+                            supportChunk.getBlockState(ticket.support).getBlock()).equals(ticket.supportBlock);
                     SupportStatus support = supportConnected(level, tree, ticket);
                     if (support == SupportStatus.DEFER) { deferred.add(ticket); continue; }
                     if (!validSupport || support == SupportStatus.INVALID) {
@@ -1145,13 +1167,13 @@ public final class SeasonalRuntime {
                     }
                     boolean neighborsLoaded = true;
                     for (Direction direction : Direction.values()) {
-                        if (!level.hasChunkAt(ticket.pos.relative(direction)) || !inspected()) {
+                        if (publishedChunk(level, ticket.pos.relative(direction)) == null || !inspected()) {
                             neighborsLoaded = false; break;
                         }
                     }
                     if (!neighborsLoaded) { deferred.add(ticket); continue; }
                     var properties = leavesBlock.getProperties(ticket.state);
-                    boolean locationSuitable = nativeExistingLeafSiteSuitable(level, ticket.pos, properties);
+                    boolean locationSuitable = nativeExistingLeafSiteSuitable(leafChunk, ticket.pos, properties);
                     boolean survivalLight = leavesBlock.hasAdequateLight(ticket.state, level, properties, ticket.pos);
                     boolean hydrated = leavesBlock.getHydrationLevelFromNeighbors(level, ticket.pos, properties) > 0;
                     int rejectionMask = (locationSuitable ? 0 : SeasonalLedger.LOCATION_REJECTED)
@@ -1174,8 +1196,8 @@ public final class SeasonalRuntime {
             }
         }
         /** Native ground/fluid constraints without DT's stricter new-growth light predicate. */
-        private boolean nativeExistingLeafSiteSuitable(ServerLevel level, BlockPos pos, LeavesProperties properties) {
-            BlockState below = level.getBlockState(pos.below());
+        private boolean nativeExistingLeafSiteSuitable(LevelChunk chunk, BlockPos pos, LeavesProperties properties) {
+            BlockState below = chunk.getBlockState(pos.below());
             return properties.canGrowOnGround()
                     || ((!below.canOcclude() || TreeHelper.isBranch(below)
                             || below.getBlock() instanceof LeavesBlock)
@@ -1187,8 +1209,9 @@ public final class SeasonalRuntime {
             Set<Long> walked = new HashSet<>();
             BlockPos cursor = support;
             for (int depth = 0; depth < 256 && walked.add(cursor.asLong()); depth++) {
-                if (!level.hasChunkAt(cursor) || !inspected()) return SupportStatus.DEFER;
-                BlockState state = level.getBlockState(cursor);
+                LevelChunk chunk = publishedChunk(level, cursor);
+                if (chunk == null || !inspected()) return SupportStatus.DEFER;
+                BlockState state = chunk.getBlockState(cursor);
                 if (!(state.getBlock() instanceof BranchBlock branch && branch.getFamily() == expectedFamily)
                         && !isManagedLeaf(state)) return SupportStatus.INVALID;
                 if (state.getBlock() instanceof BranchBlock
@@ -1205,8 +1228,9 @@ public final class SeasonalRuntime {
             BlockPos support = ticket.support;
             Set<Long> walked = new HashSet<>();
             for (int depth = 0; depth < 256 && walked.add(support.asLong()); depth++) {
-                if (!level.hasChunkAt(support) || !inspected()) return SupportStatus.DEFER;
-                BlockState state = level.getBlockState(support);
+                LevelChunk chunk = publishedChunk(level, support);
+                if (chunk == null || !inspected()) return SupportStatus.DEFER;
+                BlockState state = chunk.getBlockState(support);
                 if (state.getBlock() instanceof BranchBlock)
                     return seenBranches.contains(support.asLong())
                             ? capturedPathConnected(level, tree, support, ticket.targetCycle) : SupportStatus.INVALID;

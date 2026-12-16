@@ -508,7 +508,10 @@ public final class GenerationCanopyData {
         clearUnsupportedCanopyWebs(level, chunk, canopyWebs);
         if (changed) replace(chunk, data);
     }
-    private static LevelChunk publishedChunk(ServerLevel level, int x, int z) {
+    static LevelChunk publishedChunk(ServerLevel level, BlockPos pos) {
+        return publishedChunk(level, pos.getX() >> 4, pos.getZ() >> 4);
+    }
+    static LevelChunk publishedChunk(ServerLevel level, int x, int z) {
         // A cached LevelChunk (getChunkNow) is not a publication guarantee in this
         // pack. Read the existing holder's FULL-accessibility future instead.
         // Do not call ServerChunkCache.getChunkFuture: it managed-blocks on the

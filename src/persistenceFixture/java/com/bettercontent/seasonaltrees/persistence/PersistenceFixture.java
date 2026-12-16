@@ -160,8 +160,10 @@ public final class PersistenceFixture {
         require(attempt.getParent() != null && attempt.getParent().equals(EXPECTED_PARENT.toRealPath()) &&
                 attempt.getFileName().toString().matches("[A-Za-z0-9_-]{1,80}"),
             "refusing world outside evidence/persistence/<attempt>: " + attempt);
-        require(SeasonalCatalogue.all().size() == 3 && SeasonalCatalogue.profile(BIRCH) != null,
-            "Gate A pilot catalogue is not loaded");
+        require(SeasonalCatalogue.all().size() == 11 && SeasonalCatalogue.profile(BIRCH) != null
+                && SeasonalCatalogue.profile(new ResourceLocation("dynamictrees:cherry")) != null
+                && SeasonalCatalogue.profile(new ResourceLocation("dynamictrees:spruce")) != null,
+            "Expected the core fixture's 11 profiles including all three pilot species");
         require(!Files.exists(attempt.resolve("success-read.json")), "read success already exists");
         require(!Files.exists(attempt.resolve("failure-" + stage + ".json")), "prior stage failure exists");
         if (stage.equals("write")) {
